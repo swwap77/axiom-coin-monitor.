@@ -1,0 +1,50 @@
+name: monitor
+
+'on':
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: monitor
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - run: python test_bot.py
+
+      - id: restore
+        run: bash state.sh restore
+
+      - run: python app.py
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          HEARTBEAT_URL: ${{ secrets.HEARTBEAT_URL }}
+
+      - if: always() && steps.restore.outcome == 'success'
+        run: bash state.sh save
+
+      - if: failure()
+        env:
+          T: ${{ secrets.TELEGRAM_TOKEN }}
+          C: ${{ secrets.TELEGRAM_CHAT_ID }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: curl -sf "https://api.telegram.org/bot$T/sendMessage" -d chat_id="$C" --data-urlencode text="Monitor run failed $URL" >/dev/null
